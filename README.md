@@ -11,6 +11,7 @@ The page provides:
 - Shareable URLs that preserve the current setup.
 - A local run comparison log with CSV export for individual results and multiple logged runs.
 
+Numerical calculations are implemented in `calculations.js`, separate from page rendering.
 Run the calculation regression tests with `node --test` (Node.js 18 or newer).
 
 Calculations assume:

@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Beam Calc">
+<link rel="manifest" href="./manifest.json">
+<title>Free-Free Beam Vibration & Launch Calculator</title>
+<style>
+  :root {
+    --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --text: #0f172a; --muted: #475569; --primary: #2563eb;
+    --accent: #0f766e; --warn: #b45309;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; padding: 14px; background: var(--bg); color: var(--text); line-height: 1.4; }
+  .container { max-width: 960px; margin: 0 auto; display: grid; gap: 14px; }
+  .header-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+  h1 { font-size: 1.25rem; margin: 0 0 4px; }
+  h2 { font-size: 1rem; margin: 0 0 10px; color: var(--primary); border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    padding: 8px 12px; border-radius: 6px; border: 1px solid var(--primary);
+    background: var(--primary); color: #fff; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: #fff; color: var(--primary); }
+  button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: #fff; border-color: #dc2626; color: #dc2626; padding: 4px 8px; font-size: 0.78rem; }
+  button:active { opacity: 0.85; }
+  .grid-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  label { font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+  input { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.95rem; width: 100%; }
+  input:focus { outline: 2px solid var(--primary); border-color: transparent; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .metric-box { background: #f1f5f9; padding: 10px; border-radius: 8px; }
+  .metric-label { font-size: 0.78rem; color: var(--muted); }
+  .metric-val { font-size: 1.05rem; font-weight: 700; margin-top: 2px; }
+  .separate-card { background: #f0fdfa; border: 1px solid #99f6e4; }
+  .separate-card h2 { color: var(--accent); border-bottom-color: #ccfbf1; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; margin-top: 8px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { background: #f8fafc; font-weight: 600; color: var(--muted); }
+  canvas { width: 100%; height: auto; display: block; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  .error { color: #dc2626; font-weight: 600; font-size: 0.9rem; display: none; margin-top: 8px; }
+  .status-pill { font-size: 0.75rem; color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <div class="header-row">
+      <div>
+        <h1>Free-Free Beam Vibration & Projectile Launch Calculator</h1>
+        <div style="font-size:0.84rem; color:var(--muted);">
+          Offline-ready PWA calculator <span id="offlineStatus" class="status-pill"></span>
+        </div>
+      </div>
+      <div class="btn-group">
+        <button type="button" id="shareBtn">Copy Shareable Link</button>
+        <button type="button" id="exportCurrentBtn" class="accent">Export Current CSV</button>
+        <button type="button" id="resetBtn" class="secondary">Reset Defaults</button>
+      </div>
+    </div>
+    <div id="errBox" class="error"></div>
+  </div>
+
+  <div class="card">
+    <h2>1. Beam Geometry, Masses & Static Spine Inputs</h2>
+    <div class="grid-inputs">
+      <div class="field"><label>Beam Length L (in)</label><input type="number" id="L" value="28.00" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Linear Density ρ (grains/in)</label><input type="number" id="rho" value="8.50" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Left Mass M₁ (grains)</label><input type="number" id="M1" value="10" step="1" data-dec="0"></div>
+      <div class="field"><label>M₁ from Left End d₁ (in)</label><input type="number" id="d1" value="0.00" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Right Mass M₂ (grains)</label><input type="number" id="M2" value="100" step="1" data-dec="0"></div>
+      <div class="field"><label>M₂ from Right End d₂ (in)</label><input type="number" id="d2" value="0.00" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Spine Support Span Lₛ (in)</label><input type="number" id="Ls" value="28.00" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Spine Center Load Fₛ (lbf)</label><input type="number" id="Fs" value="1.94" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Static Spine (thou / 0.001 in)</label><input type="number" id="spine" value="340" step="10" data-dec="0"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Mass, Center of Gravity & Modal Results (First 2 Elastic Modes)</h2>
+    <div class="metrics" id="beamMetrics"></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Mode</th>
+            <th>Frequency (Hz)</th>
+            <th>Nodes from Left End (in)</th>
+            <th>Nodes from Right End (in)</th>
+          </tr>
+        </thead>
+        <tbody id="modeTable"></tbody>
+      </table>
+    </div>
+    <div style="margin-top:12px;">
+      <canvas id="plotCanvas" width="900" height="440"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Projectile Launch & Plunger Transit Calculations</h2>
+    <div class="grid-inputs" style="margin-bottom:12px;">
+      <div class="field"><label>Peak Force F_d (lbf)</label><input type="number" id="Fd" value="30.0" step="0.1" data-dec="1"></div>
+      <div class="field"><label>Stroke Distance L_d (in)</label><input type="number" id="Ld" value="16.00" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Plunger Brace Height L_p (in)</label><input type="number" id="Lp" value="8.50" step="0.01" data-dec="2"></div>
+      <div class="field"><label>Cycle Factor c (unitless)</label><input type="number" id="cf" value="1.0" step="0.1" data-dec="1"></div>
+    </div>
+    <div class="metrics" id="launchMetrics"></div>
+  </div>
+
+  <div class="card separate-card">
+    <h2>4. Independent Matched Spine Targets (Read-Only)</h2>
+    <div style="font-size:0.82rem; color:var(--muted); margin-bottom:8px;">
+      Separate calculation solving for required static spine when Mode 1 frequency (f₁) equals cycle frequency f or fₙ. Does not affect prior calculations.
+    </div>
+    <div class="metrics" id="matchedSpineMetrics"></div>
+  </div>
+
+  <div class="card">
+    <div class="header-row">
+      <h2 style="border:none; margin:0; padding:0;">5. Comparison Log & CSV Export</h2>
+      <div class="btn-group">
+        <button type="button" id="logRunBtn">+ Log Current Run</button>
+        <button type="button" id="exportLogBtn" class="accent">Export Logged Runs CSV</button>
+        <button type="button" id="clearLogBtn" class="secondary">Clear Log</button>
+      </div>
+    </div>
+    <div style="font-size:0.82rem; color:var(--muted); margin-top:4px;">
+      Log multiple configurations on your phone and download all runs as a single spreadsheet-ready CSV file.
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Run</th>
+            <th>L (in)</th>
+            <th>ρ (gr/in)</th>
+            <th>M₁ / M₂ (gr)</th>
+            <th>Spine (thou)</th>
+            <th>Total Mass (gr)</th>
+            <th>CG Left (in)</th>
+            <th>f₁ (Hz)</th>
+            <th>f₂ (Hz)</th>
+            <th>v₀ (ft/s)</th>
+            <th>t (ms)</th>
+            <th>tₙ (ms)</th>
+            <th>Matched Spine t / tₙ</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="logTableBody">
+          <tr><td colspan="14" style="color:var(--muted); text-align:center;">No runs logged yet. Tap "+ Log Current Run" to record a setup.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const GRAIN_TO_KG = 6.479891e-5;
+const IN_TO_M = 0.0254;
+const LBF_TO_N = 4.4482216152605;
+
+const DEFAULTS = {
+  L: "28.00", rho: "8.50", M1: "10", d1: "0.00", M2: "100", d2: "0.00",
+  Ls: "28.00", Fs: "1.94", spine: "340", Fd: "30.0", Ld: "16.00", Lp: "8.50", cf: "1.0"
+};
+
+let latestSnapshot = null;
+let loggedRuns = JSON.parse(localStorage.getItem("beamCalcRuns") || "[]");
+
+function loadFromURL() {
+  const params = new URLSearchParams(window.location.search);
+  Object.keys(DEFAULTS).forEach(key => {
+    const el = document.getElementById(key);
+    const val = params.get(key);
+    if (el && val !== null && !isNaN(parseFloat(val))) {
+      el.value = val;
+    }
+  });
+}
+
+function syncToURL() {
+  const params = new URLSearchParams();
+  Object.keys(DEFAULTS).forEach(key => {
+    const el = document.getElementById(key);
+    if (el && el.value !== "") {
+      params.set(key, el.value);
+    }
+  });
+  const newUrl = `${window.location.pathname}?${params.toString()}`;
+  window.history.replaceState(null, "", newUrl);
+}
+
+function krylovShear(s, lam) {
+  return s > 0 ? 0.5 * (Math.sinh(lam * s) - Math.sin(lam * s)) : 0;
+}
+function krylovD2(s, lam) {
+  return s > 0 ? 0.5 * (Math.sinh(lam * s) + Math.sin(lam * s)) : 0;
+}
+function krylovD3(s, lam) {
+  return s > 0 ? 0.5 * (Math.cosh(lam * s) + Math.cos(lam * s)) : 0;
+}
+
+function brentq(fn, a, b, tol = 1e-11, maxIter = 100) {
+  let fa = fn(a), fb = fn(b);
+  if (fa === 0) return a;
+  if (fb === 0) return b;
+  let c = a, fc = fa, d = b - a, e = d;
+  for (let i = 0; i < maxIter; i++) {
+    if ((fb > 0 && fc > 0) || (fb < 0 && fc < 0)) {
+      c = a; fc = fa; d = b - a; e = d;
+    }
+    if (Math.abs(fc) < Math.abs(fb)) {
+      a = b; b = c; c = a;
+      fa = fb; fb = fc; fc = fa;
+    }
+    const tol1 = 2 * Number.EPSILON * Math.abs(b) + 0.5 * tol;
+    const xm = 0.5 * (c - b);
+    if (Math.abs(xm) <= tol1 || fb === 0) return b;
+    if (Math.abs(e) >= tol1 && Math.abs(fa) > Math.abs(fb)) {
+      let s = fb / fa, p, q;
+      if (a === c) {
+        p = 2 * xm * s; q = 1 - s;
+      } else {
+        q = fa / fc; const r = fb / fc;
+        p = s * (2 * xm * q * (q - r) - (b - a) * (r - 1));
+        q = (q - 1) * (r - 1) * (s - 1);
+      }
+      if (p > 0) q = -q;
+      p = Math.abs(p);
+      if (2 * p < Math.min(3 * xm * q - Math.abs(tol1 * q), Math.abs(e * q))) {
+        e = d; d = p / q;
+      } else {
+        d = xm; e = d;
+      }
+    } else {
+      d = xm; e = d;
+    }
+    a = b; fa = fb;
+    b += Math.abs(d) > tol1 ? d : (xm > 0 ? tol1 : -tol1);
+    fb = fn(b);
+  }
+  return b;
+}
+
+function update() {
+  syncToURL();
+  const errBox = document.getElementById("errBox");
+  errBox.style.display = "none";
+
+  const L = parseFloat(document.getElementById("L").value);
+  const rho = parseFloat(document.getElementById("rho").value);
+  const M1 = parseFloat(document.getElementById("M1").value);
+  const d1 = parseFloat(document.getElementById("d1").value);
+  const M2 = parseFloat(document.getElementById("M2").value);
+  const d2 = parseFloat(document.getElementById("d2").value);
+  const Ls = parseFloat(document.getElementById("Ls").value);
+  const Fs = parseFloat(document.getElementById("Fs").value);
+  const spine = parseFloat(document.getElementById("spine").value);
+
+  const Fd = parseFloat(document.getElementById("Fd").value);
+  const Ld = parseFloat(document.getElementById("Ld").value);
+  const Lp = parseFloat(document.getElementById("Lp").value);
+  const cf = parseFloat(document.getElementById("cf").value);
+
+  if ([L, rho, M1, d1, M2, d2, Ls, Fs, spine, Fd, Ld, Lp, cf].some(v => isNaN(v)) ||
+      L <= 0 || rho <= 0 || Ls <= 0 || Fs <= 0 || spine <= 0 || Fd <= 0 || Ld <= 0 ||
+      d1 < 0 || d2 < 0 || d1 + d2 >= L) {
+    errBox.textContent = "Invalid input: Check positive dimensions and ensure d₁ + d₂ < L.";
+    errBox.style.display = "block";
+    latestSnapshot = null;
+    return;
+  }
+
+  const beamMass = rho * L;
+  const totalMass = beamMass + M1 + M2;
+  const xCG = (beamMass * (L / 2) + M1 * d1 + M2 * (L - d2)) / totalMass;
+  const xCGRight = L - xCG;
+
+  const EI_imp = (Fs * Math.pow(Ls, 3)) / (48.0 * spine * 0.001);
+
+  const L_si = L * IN_TO_M;
+  const EI_si = EI_imp * LBF_TO_N * IN_TO_M * IN_TO_M;
+  const rhoA_si = (rho * GRAIN_TO_KG) / IN_TO_M;
+
+  const xi1 = d1 / L;
+  const xi2 = (L - d2) / L;
+  const mu1 = M1 / beamMass;
+  const mu2 = M2 / beamMass;
+
+  function evalSystem(lam) {
+    const p1_x1 = Math.cos(lam * xi1) + Math.cosh(lam * xi1);
+    const p2_x1 = Math.sin(lam * xi1) + Math.sinh(lam * xi1);
+    const a1_A = -mu1 * lam * p1_x1;
+    const a1_B = -mu1 * lam * p2_x1;
+
+    const dx12 = xi2 - xi1;
+    const p1_x2 = Math.cos(lam * xi2) + Math.cosh(lam * xi2) + a1_A * krylovShear(dx12, lam);
+    const p2_x2 = Math.sin(lam * xi2) + Math.sinh(lam * xi2) + a1_B * krylovShear(dx12, lam);
+    const a2_A = -mu2 * lam * p1_x2;
+    const a2_B = -mu2 * lam * p2_x2;
+
+    const dx1_e = 1.0 - xi1;
+    const dx2_e = 1.0 - xi2;
+
+    const M11 = (-Math.cos(lam) + Math.cosh(lam)) + a1_A * krylovD2(dx1_e, lam) + a2_A * krylovD2(dx2_e, lam);
+    const M12 = (-Math.sin(lam) + Math.sinh(lam)) + a1_B * krylovD2(dx1_e, lam) + a2_B * krylovD2(dx2_e, lam);
+    const M21 = (Math.sin(lam) + Math.sinh(lam)) + a1_A * krylovD3(dx1_e, lam) + a2_A * krylovD3(dx2_e, lam);
+    const M22 = (-Math.cos(lam) + Math.cosh(lam)) + a1_B * krylovD3(dx1_e, lam) + a2_B * krylovD3(dx2_e, lam);
+
+    return { det: M11 * M22 - M12 * M21, M11, M12, a1_A, a1_B, a2_A, a2_B };
+  }
+
+  const roots = [];
+  const Ngrid = 6000;
+  const lMin = 0.2, lMax = 4.0 * Math.PI;
+  let prevL = lMin, prevD = evalSystem(prevL).det;
+  for (let i = 1; i <= Ngrid; i++) {
+    const curL = lMin + (i / Ngrid) * (lMax - lMin);
+    const curD = evalSystem(curL).det;
+    if (prevD * curD < 0) {
+      roots.push(brentq(l => evalSystem(l).det, prevL, curL));
+      if (roots.length === 2) break;
+    }
+    prevL = curL; prevD = curD;
+  }
+
+  function evalModeW(xi, lam, sys) {
+    let CA = 1.0, CB = -sys.M11 / sys.M12;
+    if (Math.abs(sys.M12) < 1e-9) { CB = 1.0; CA = -sys.M12 / sys.M11; }
+    const alpha1 = sys.a1_A * CA + sys.a1_B * CB;
+    const alpha2 = sys.a2_A * CA + sys.a2_B * CB;
+    return CA * (Math.cos(lam * xi) + Math.cosh(lam * xi)) +
+           CB * (Math.sin(lam * xi) + Math.sinh(lam * xi)) +
+           alpha1 * krylovShear(xi - xi1, lam) +
+           alpha2 * krylovShear(xi - xi2, lam);
+  }
+
+  const modesData = [];
+  const tableBody = document.getElementById("modeTable");
+  tableBody.innerHTML = "";
+
+  roots.forEach((lam, idx) => {
+    const omega = Math.pow(lam / L_si, 2) * Math.sqrt(EI_si / rhoA_si);
+    const freqHz = omega / (2 * Math.PI);
+    const sys = evalSystem(lam);
+
+    const samples = 1200;
+    const xs = [], ws = [];
+    let maxW = 0;
+    for (let j = 0; j <= samples; j++) {
+      const xi = j / samples;
+      const w = evalModeW(xi, lam, sys);
+      xs.push(xi * L);
+      ws.push(w);
+      if (Math.abs(w) > maxW) maxW = Math.abs(w);
+    }
+    const wNorm = ws.map(w => w / maxW);
+
+    const nodesLeft = [];
+    for (let j = 0; j < samples; j++) {
+      if (ws[j] * ws[j + 1] < 0) {
+        const xn = brentq(x => evalModeW(x, lam, sys), j / samples, (j + 1) / samples) * L;
+        nodesLeft.push(xn);
+      }
+    }
+    const nodesRight = nodesLeft.map(n => L - n);
+    modesData.push({ mode: idx + 1, lam, freqHz, xs, wNorm, nodesLeft, nodesRight });
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>Mode ${idx + 1}</strong></td>
+      <td>${freqHz.toFixed(2)} Hz</td>
+      <td>${nodesLeft.map(n => n.toFixed(3) + '"').join(", ")}</td>
+      <td>${nodesRight.map(n => n.toFixed(3) + '"').join(", ")}</td>
+    `;
+    tableBody.appendChild(tr);
+  });
+
+  document.getElementById("beamMetrics").innerHTML = `
+    <div class="metric-box"><div class="metric-label">Derived Flexural Rigidity (EI)</div><div class="metric-val">${EI_imp.toFixed(1)} lbf·in²</div></div>
+    <div class="metric-box"><div class="metric-label">Total Mass</div><div class="metric-val">${totalMass.toFixed(1)} gr</div></div>
+    <div class="metric-box"><div class="metric-label">CG from Left End</div><div class="metric-val">${xCG.toFixed(2)} in</div></div>
+    <div class="metric-box"><div class="metric-label">CG from Right End</div><div class="metric-val">${xCGRight.toFixed(2)} in</div></div>
+  `;
+
+  drawChart(L, d1, d2, M1, M2, xCG, modesData);
+
+  const m_kg = totalMass * GRAIN_TO_KG;
+  const Fd_N = Fd * LBF_TO_N;
+  const Ld_m = Ld * IN_TO_M;
+
+  const v0_ms = Math.sqrt((Fd_N * Ld_m) / m_kg);
+  const v0_fps = v0_ms / 0.3048;
+  const v0_ins = v0_ms / IN_TO_M;
+
+  const t_s = (Math.PI / 2) * Math.sqrt((m_kg * Ld_m) / Fd_N);
+  const freq_c = cf / t_s;
+
+  const n1 = modesData[0]?.nodesLeft[0] ?? 0;
+  const tn_s = t_s + (Lp - n1) / v0_ins;
+  const freq_cn = tn_s > 0 ? (cf / tn_s) : NaN;
+
+  document.getElementById("launchMetrics").innerHTML = `
+    <div class="metric-box"><div class="metric-label">Exit Velocity v₀ (at x=0)</div><div class="metric-val">${v0_fps.toFixed(1)} ft/s (${v0_ms.toFixed(1)} m/s)</div></div>
+    <div class="metric-box"><div class="metric-label">Primary Transit Time t (-L_d → 0)</div><div class="metric-val">${(t_s * 1000).toFixed(2)} ms (${t_s.toFixed(5)} s)</div></div>
+    <div class="metric-box"><div class="metric-label">Primary Cycle Frequency (f = c/t)</div><div class="metric-val">${freq_c.toFixed(2)} Hz</div></div>
+    <div class="metric-box"><div class="metric-label">Plunger Transit Time tₙ</div><div class="metric-val">${tn_s > 0 ? (tn_s * 1000).toFixed(2) + " ms (" + tn_s.toFixed(5) + " s)" : "Invalid (tₙ ≤ 0)"}</div></div>
+    <div class="metric-box"><div class="metric-label">Plunger Cycle Frequency (fₙ = c/tₙ)</div><div class="metric-val">${tn_s > 0 ? freq_cn.toFixed(2) + " Hz" : "—"}</div></div>
+  `;
+
+  const lam1 = modesData[0].lam;
+  function calcMatchedSpineNum(targetFreq) {
+    if (!isFinite(targetFreq) || targetFreq <= 0) return NaN;
+    const EI_req_si = rhoA_si * Math.pow((2 * Math.PI * targetFreq * L_si * L_si) / (lam1 * lam1), 2);
+    const EI_req_imp = EI_req_si / (LBF_TO_N * IN_TO_M * IN_TO_M);
+    return (Fs * Math.pow(Ls, 3)) / (48.0 * EI_req_imp * 0.001);
+  }
+
+  const spine_t = calcMatchedSpineNum(freq_c);
+  const spine_tn = calcMatchedSpineNum(freq_cn);
+
+  document.getElementById("matchedSpineMetrics").innerHTML = `
+    <div class="metric-box" style="background:#fff;"><div class="metric-label">Matched Spine for Primary t (f₁ = f = ${freq_c.toFixed(1)} Hz)</div><div class="metric-val" style="color:var(--accent);">${isFinite(spine_t) ? spine_t.toFixed(1) + " thou" : "—"}</div></div>
+    <div class="metric-box" style="background:#fff;"><div class="metric-label">Matched Spine for Plunger tₙ (f₁ = fₙ = ${tn_s > 0 ? freq_cn.toFixed(1) + " Hz" : "—"})</div><div class="metric-val" style="color:var(--accent);">${isFinite(spine_tn) ? spine_tn.toFixed(1) + " thou" : "—"}</div></div>
+  `;
+
+  latestSnapshot = {
+    L_in: L.toFixed(2),
+    rho_gr_in: rho.toFixed(2),
+    M1_gr: M1.toFixed(0),
+    d1_in: d1.toFixed(2),
+    M2_gr: M2.toFixed(0),
+    d2_in: d2.toFixed(2),
+    Ls_in: Ls.toFixed(2),
+    Fs_lbf: Fs.toFixed(2),
+    spine_thou: spine.toFixed(0),
+    EI_lbf_in2: EI_imp.toFixed(2),
+    total_mass_gr: totalMass.toFixed(2),
+    cg_left_in: xCG.toFixed(2),
+    cg_right_in: xCGRight.toFixed(2),
+    mode1_hz: modesData[0].freqHz.toFixed(2),
+    mode1_nodes_left_in: modesData[0].nodesLeft.map(n => n.toFixed(3)).join("; "),
+    mode1_nodes_right_in: modesData[0].nodesRight.map(n => n.toFixed(3)).join("; "),
+    mode2_hz: modesData[1].freqHz.toFixed(2),
+    mode2_nodes_left_in: modesData[1].nodesLeft.map(n => n.toFixed(3)).join("; "),
+    mode2_nodes_right_in: modesData[1].nodesRight.map(n => n.toFixed(3)).join("; "),
+    Fd_lbf: Fd.toFixed(1),
+    Ld_in: Ld.toFixed(2),
+    Lp_in: Lp.toFixed(2),
+    cycle_factor_c: cf.toFixed(1),
+    v0_fps: v0_fps.toFixed(2),
+    v0_ms: v0_ms.toFixed(2),
+    t_ms: (t_s * 1000).toFixed(3),
+    f_hz: freq_c.toFixed(2),
+    tn_ms: tn_s > 0 ? (tn_s * 1000).toFixed(3) : "",
+    fn_hz: tn_s > 0 ? freq_cn.toFixed(2) : "",
+    matched_spine_t_thou: isFinite(spine_t) ? spine_t.toFixed(1) : "",
+    matched_spine_tn_thou: isFinite(spine_tn) ? spine_tn.toFixed(1) : ""
+  };
+}
+
+function drawChart(L, d1, d2, M1, M2, xCG, modesData) {
+  const canvas = document.getElementById("plotCanvas");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const padL = 65, padR = 35, schemTop = 30, plotTop = 165, plotH = 230;
+  const plotW = W - padL - padR;
+  const xToPx = x => padL + (x / L) * plotW;
+
+  ctx.font = "bold 13px sans-serif";
+  ctx.fillStyle = "#0f172a";
+  ctx.fillText(`Beam Geometry Schematic (L = ${L.toFixed(2)}")`, padL, 18);
+
+  const beamY = schemTop + 42;
+  ctx.fillStyle = "#93c5fd";
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(padL, beamY - 7, plotW, 14);
+  ctx.strokeRect(padL, beamY - 7, plotW, 14);
+
+  const x1Px = xToPx(d1), x2Px = xToPx(L - d2);
+  ctx.fillStyle = "#ef4444";
+  ctx.beginPath(); ctx.arc(x1Px, beamY, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#991b1b"; ctx.font = "bold 11px sans-serif";
+  ctx.fillText(`M₁=${M1}gr (d₁=${d1.toFixed(2)}")`, Math.max(8, x1Px - 20), beamY - 15);
+
+  ctx.fillStyle = "#10b981";
+  ctx.beginPath(); ctx.arc(x2Px, beamY, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#065f46";
+  ctx.fillText(`M₂=${M2}gr (d₂=${d2.toFixed(2)}")`, Math.min(W - 140, x2Px - 55), beamY - 15);
+
+  const cgPx = xToPx(xCG);
+  ctx.fillStyle = "#f59e0b";
+  ctx.beginPath();
+  ctx.moveTo(cgPx, beamY + 9); ctx.lineTo(cgPx - 6, beamY + 20); ctx.lineTo(cgPx + 6, beamY + 20);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#b45309";
+  ctx.fillText(`CG (${xCG.toFixed(2)}")`, cgPx - 25, beamY + 33);
+
+  ctx.fillStyle = "#0f172a"; ctx.font = "bold 13px sans-serif";
+  ctx.fillText("Normalized Elastic Mode Shapes & Node Locations", padL, plotTop - 15);
+
+  const zeroY = plotTop + plotH / 2;
+  const yToPx = y => zeroY - y * (plotH * 0.44);
+
+  ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1;
+  ctx.strokeRect(padL, plotTop, plotW, plotH);
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(padL, zeroY); ctx.lineTo(padL + plotW, zeroY); ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = "#475569"; ctx.font = "11px sans-serif";
+  for (let i = 0; i <= 4; i++) {
+    const xVal = (i / 4) * L;
+    const px = xToPx(xVal);
+    ctx.beginPath(); ctx.moveTo(px, plotTop + plotH); ctx.lineTo(px, plotTop + plotH + 5); ctx.stroke();
+    ctx.fillText(`${xVal.toFixed(1)}"`, px - 14, plotTop + plotH + 18);
+  }
+  ctx.fillText("Position from Left End x (inches)", padL + plotW / 2 - 75, H - 6);
+
+  const colors = ["#2563eb", "#d97706"];
+  modesData.forEach((m, idx) => {
+    const col = colors[idx % colors.length];
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    m.xs.forEach((x, j) => {
+      const px = xToPx(x), py = yToPx(m.wNorm[j]);
+      if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    m.nodesLeft.forEach(nx => {
+      const npx = xToPx(nx);
+      ctx.fillStyle = col; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(npx, zeroY, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    });
+
+    ctx.fillStyle = col; ctx.font = "bold 12px sans-serif";
+    ctx.fillText(`■ Mode ${m.mode} (${m.freqHz.toFixed(1)} Hz)`, padL + 12 + idx * 170, plotTop + 18);
+  });
+}
+
+function downloadCSV(rows, filename) {
+  if (!rows || rows.length === 0) return;
+  const headers = Object.keys(rows[0]);
+  const csvLines = [
+    headers.join(","),
+    ...rows.map(row => headers.map(h => `"${String(row[h] ?? "").replace(/"/g, '""')}"`).join(","))
+  ];
+  const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function renderLogTable() {
+  const tbody = document.getElementById("logTableBody");
+  if (loggedRuns.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="14" style="color:var(--muted); text-align:center;">No runs logged yet. Tap "+ Log Current Run" to record a setup.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = loggedRuns.map((r, i) => `
+    <tr>
+      <td><strong>#${i + 1}</strong></td>
+      <td>${r.L_in}</td>
+      <td>${r.rho_gr_in}</td>
+      <td>${r.M1_gr} / ${r.M2_gr}</td>
+      <td>${r.spine_thou}</td>
+      <td>${r.total_mass_gr}</td>
+      <td>${r.cg_left_in}</td>
+      <td>${r.mode1_hz}</td>
+      <td>${r.mode2_hz}</td>
+      <td>${r.v0_fps}</td>
+      <td>${r.t_ms}</td>
+      <td>${r.tn_ms || "—"}</td>
+      <td>${r.matched_spine_t_thou || "—"} / ${r.matched_spine_tn_thou || "—"}</td>
+      <td><button type="button" class="danger" onclick="removeRun(${i})">✕</button></td>
+    </tr>
+  `).join("");
+}
+
+window.removeRun = function(idx) {
+  loggedRuns.splice(idx, 1);
+  localStorage.setItem("beamCalcRuns", JSON.stringify(loggedRuns));
+  renderLogTable();
+};
+
+document.querySelectorAll("input").forEach(inp => {
+  inp.addEventListener("input", update);
+  inp.addEventListener("blur", () => {
+    const dec = parseInt(inp.dataset.dec, 10);
+    const val = parseFloat(inp.value);
+    if (!isNaN(val) && !isNaN(dec)) {
+      inp.value = val.toFixed(dec);
+      syncToURL();
+    }
+  });
+});
+
+document.getElementById("shareBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("shareBtn");
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    btn.textContent = "Copied!";
+    setTimeout(() => btn.textContent = "Copy Shareable Link", 1800);
+  } catch {
+    prompt("Copy this URL to share or bookmark your current setup:", window.location.href);
+  }
+});
+
+document.getElementById("exportCurrentBtn").addEventListener("click", () => {
+  if (latestSnapshot) {
+    downloadCSV([latestSnapshot], `beam_calc_${latestSnapshot.L_in}in_${latestSnapshot.spine_thou}spine.csv`);
+  }
+});
+
+document.getElementById("logRunBtn").addEventListener("click", () => {
+  if (!latestSnapshot) return;
+  loggedRuns.push({ run_number: loggedRuns.length + 1, ...latestSnapshot });
+  localStorage.setItem("beamCalcRuns", JSON.stringify(loggedRuns));
+  renderLogTable();
+});
+
+document.getElementById("exportLogBtn").addEventListener("click", () => {
+  if (loggedRuns.length === 0) {
+    alert("Log at least one run first.");
+    return;
+  }
+  downloadCSV(loggedRuns, "beam_calc_comparison_runs.csv");
+});
+
+document.getElementById("clearLogBtn").addEventListener("click", () => {
+  loggedRuns = [];
+  localStorage.removeItem("beamCalcRuns");
+  renderLogTable();
+});
+
+document.getElementById("resetBtn").addEventListener("click", () => {
+  Object.entries(DEFAULTS).forEach(([k, v]) => document.getElementById(k).value = v);
+  update();
+});
+
+// Register Service Worker for offline PWA support
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js")
+      .then(() => {
+        document.getElementById("offlineStatus").textContent = "• Offline Ready";
+      })
+      .catch(() => {});
+  });
+}
+
+loadFromURL();
+renderLogTable();
+update();
+</script>
+</body>
+</html>

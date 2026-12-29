@@ -1,5 +1,5 @@
-const CACHE_NAME = "beam-calc-v3";
-const ASSETS = ["./", "./index.html", "./calculations.js", "./manifest.json"];
+const CACHE_NAME = "arrow-calc-v4";
+const ASSETS = ["./", "./index.html", "./calculations.js", "./helper_functions.js", "./manifest.json"];
 const INDEX_URL = new URL("./index.html", self.registration.scope).href;
 
 self.addEventListener("install", event => {

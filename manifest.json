@@ -1,7 +1,7 @@
 {
-  "name": "Free-Free Beam Vibration & Launch Calculator",
-  "short_name": "Beam Calc",
-  "description": "Euler-Bernoulli free-free beam vibration, modal node, spine, and projectile launch calculator.",
+  "name": "Arrow Spine Matching Calculator",
+  "short_name": "Arrow Selector",
+  "description": "Arrow spine calculator useful for arrow selection.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#f8fafc",

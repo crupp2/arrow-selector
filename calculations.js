@@ -7,7 +7,7 @@
 
   const DEFAULTS = {
     L: "28.00", rho: "8.50", M1: "10", d1: "0.00", M2: "100", d2: "0.00",
-    Ls: "28.00", Fs: "1.94", spine: "340", Fd: "30.0", Ld: "16.00", Lp: "8.50", cf: "1.0"
+    Ls: "28.00", Fs: "1.94", spine: "500", Fd: "30.0", Ld: "16.00", Lp: "8.50", cf: "1.0"
   };
 
   function parseInputs(values) {

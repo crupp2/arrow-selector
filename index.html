@@ -610,7 +610,7 @@ document.querySelectorAll("input").forEach(inp => {
     const val = parseFloat(inp.value);
     if (!isNaN(val) && !isNaN(dec)) {
       inp.value = val.toFixed(dec);
-      syncToURL();
+      update();
     }
   });
 });

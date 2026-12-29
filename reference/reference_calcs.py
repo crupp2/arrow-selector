@@ -1,10 +1,8 @@
-import pint
-import numpy as np
-import matplotlib.pyplot as plt
 import matplotlib.patches as patches
+import matplotlib.pyplot as plt
+import numpy as np
+import pint
 from scipy.optimize import brentq
-import ipywidgets as widgets
-from IPython.display import display, clear_output
 
 # Initialize Pint unit registry
 ureg = pint.UnitRegistry()
@@ -12,22 +10,42 @@ Q_ = ureg.Quantity
 
 
 # ==========================================
-# 1. Physics & Unit Helper Functions
+# 1. Helper Functions
 # ==========================================
-def calculate_ei_from_spine(L_s, F_s, spine):
-  """Computes EI in lbf*in^2 from static 2-point spine test."""
+def calculate_ei_from_spine(L_s, F_s, spine_thou):
+  """Computes flexural rigidity (EI) from a static 2-point spine test."""
   L_q = L_s if isinstance(L_s, Q_) else Q_(L_s, "inch")
   F_q = F_s if isinstance(F_s, Q_) else Q_(F_s, "lbf")
   delta_q = (
-      spine.to("inch")
-      if isinstance(spine, Q_)
-      else Q_(spine * 0.001, "inch")
+      spine_thou.to("inch")
+      if isinstance(spine_thou, Q_)
+      else Q_(spine_thou * 0.001, "inch")
   )
-
   if delta_q.magnitude <= 0:
-    raise ValueError("Spine deflection must be > 0.")
-
+    raise ValueError("Spine deflection must be strictly positive.")
   return ((F_q * (L_q**3)) / (48.0 * delta_q)).to("lbf * inch**2")
+
+
+def calculate_matched_spine(
+    target_freq, rho_linear, L, lam_1, L_s, F_s
+):
+  """Solves for static spine (in thousandths of an inch) so Mode 1 frequency equals target_freq."""
+  freq_hz = (
+      target_freq.to("Hz").magnitude
+      if isinstance(target_freq, Q_)
+      else float(target_freq)
+  )
+  if freq_hz <= 0 or not np.isfinite(freq_hz):
+    return np.nan
+
+  rho_si = rho_linear.to("kg / meter").magnitude
+  L_si = L.to("meter").magnitude
+
+  EI_req_si = rho_si * ((2.0 * np.pi * freq_hz * (L_si**2)) / (lam_1**2)) ** 2
+  EI_req = Q_(EI_req_si, "newton * meter**2").to("lbf * inch**2")
+
+  delta_req = ((F_s * (L_s**3)) / (48.0 * EI_req)).to("inch")
+  return delta_req.magnitude * 1000.0  # Convert inches to thousandths (thou)
 
 
 def krylov_shear(s, lam):
@@ -42,31 +60,61 @@ def krylov_shear_d3(s, lam):
   return np.where(s > 0, 0.5 * (np.cosh(lam * s) + np.cos(lam * s)), 0.0)
 
 
-def solve_beam(L_in, rho_gpi, M1_gr, M2_gr, d1_in, d2_in, L_s_in, F_s_lbf, spine_thou):
-  """Solves for the first 3 frequencies (Hz) and node locations (inches)."""
+# ==========================================
+# 2. Main Solver Function
+# ==========================================
+def solve_beam_and_launch(
+    L_in=28.00,
+    rho_gpi=8.50,
+    M1_gr=10.0,
+    d1_in=0.00,
+    M2_gr=100.0,
+    d2_in=0.00,
+    Ls_in=28.00,
+    Fs_lbf=1.94,
+    spine_thou=340.0,
+    Fd_lbf=30.0,
+    Ld_in=16.00,
+    Lp_in=8.50,
+    cycle_factor=1.0,
+):
+  # Assign units
   L = Q_(L_in, "inch")
   rho_linear = Q_(rho_gpi, "grain / inch")
   M1 = Q_(M1_gr, "grain")
-  M2 = Q_(M2_gr, "grain")
   d1 = Q_(d1_in, "inch")
+  M2 = Q_(M2_gr, "grain")
   d2 = Q_(d2_in, "inch")
+  L_s = Q_(Ls_in, "inch")
+  F_s = Q_(Fs_lbf, "lbf")
+  Fd = Q_(Fd_lbf, "lbf")
+  Ld = Q_(Ld_in, "inch")
+  Lp = Q_(Lp_in, "inch")
 
-  EI = calculate_ei_from_spine(L_s_in, F_s_lbf, spine_thou)
+  # Validate geometry
+  xi_1 = (d1 / L).to_base_units().magnitude
+  xi_2 = ((L - d2) / L).to_base_units().magnitude
+  if not (0.0 <= xi_1 < xi_2 <= 1.0):
+    raise ValueError("Mass positions must satisfy 0 <= d1 and d1 + d2 < L.")
 
+  # Mass & Center of Gravity (CG)
+  beam_mass = (rho_linear * L).to("grain")
+  total_mass = beam_mass + M1 + M2
+  cg_from_left = (
+      (beam_mass * (L / 2.0) + M1 * d1 + M2 * (L - d2)) / total_mass
+  ).to("inch")
+  cg_from_right = (L - cg_from_left).to("inch")
+
+  # Flexural Rigidity (EI)
+  EI = calculate_ei_from_spine(L_s, F_s, spine_thou)
+
+  # Convert to SI for eigenvalue solver
   L_si = L.to("meter").magnitude
   EI_si = EI.to("newton * meter**2").magnitude
   rhoA_si = rho_linear.to("kg / meter").magnitude
 
-  xi_1 = (d1 / L).to_base_units().magnitude
-  xi_2 = ((L - d2) / L).to_base_units().magnitude
-
-  if not (0.0 <= xi_1 < xi_2 <= 1.0):
-    raise ValueError(
-        "Mass locations overlap or exceed beam length (require d1 + d2 < L)."
-    )
-
-  mu_1 = (M1 / (rho_linear * L)).to_base_units().magnitude
-  mu_2 = (M2 / (rho_linear * L)).to_base_units().magnitude
+  mu_1 = (M1 / beam_mass).to_base_units().magnitude
+  mu_2 = (M2 / beam_mass).to_base_units().magnitude
 
   def evaluate_system(lam):
     p1_x1 = np.cos(lam * xi_1) + np.cosh(lam * xi_1)
@@ -115,7 +163,8 @@ def solve_beam(L_in, rho_gpi, M1_gr, M2_gr, d1_in, d2_in, L_s_in, F_s_lbf, spine
     det = M11 * M22 - M12 * M21
     return det, (M11, M12, a1_A, a1_B, a2_A, a2_B)
 
-  lam_grid = np.linspace(0.2, 5.0 * np.pi, 8000)
+  # Find first 2 elastic eigenvalues (lambda_1, lambda_2)
+  lam_grid = np.linspace(0.2, 4.0 * np.pi, 8000)
   dets = np.array([evaluate_system(l)[0] for l in lam_grid])
 
   roots = []
@@ -125,13 +174,16 @@ def solve_beam(L_in, rho_gpi, M1_gr, M2_gr, d1_in, d2_in, L_s_in, F_s_lbf, spine
           lambda l: evaluate_system(l)[0], lam_grid[i], lam_grid[i + 1]
       )
       roots.append(root)
-      if len(roots) == 3:
+      if len(roots) == 2:
         break
 
   def eval_mode_shape(xi, lam):
     _, (M11, M12, a1_A, a1_B, a2_A, a2_B) = evaluate_system(lam)
-    C_A = 1.0
-    C_B = -M11 / M12
+    if abs(M12) >= 1e-9:
+      C_A, C_B = 1.0, -M11 / M12
+    else:
+      C_B, C_A = 1.0, -M12 / M11
+
     alpha_1 = a1_A * C_A + a1_B * C_B
     alpha_2 = a2_A * C_A + a2_B * C_B
     return (
@@ -141,278 +193,177 @@ def solve_beam(L_in, rho_gpi, M1_gr, M2_gr, d1_in, d2_in, L_s_in, F_s_lbf, spine
         + alpha_2 * krylov_shear(xi - xi_2, lam)
     )
 
-  results = []
-  xi_plot = np.linspace(0, 1, 1500)
-  for lam in roots:
+  # Compute modal frequencies and node locations from both ends
+  xi_grid = np.linspace(0.0, 1.0, 2000)
+  x_in_grid = xi_grid * L_in
+  modes = []
+
+  for idx, lam in enumerate(roots, start=1):
     omega = ((lam / L_si) ** 2) * np.sqrt(EI_si / rhoA_si)
-    freq_hz = omega / (2.0 * np.pi)
-    W_vals = eval_mode_shape(xi_plot, lam)
+    freq_hz = Q_(omega / (2.0 * np.pi), "Hz")
+
+    W_vals = eval_mode_shape(xi_grid, lam)
     W_norm = W_vals / np.max(np.abs(W_vals))
 
-    nodes_in = []
-    for j in range(len(xi_plot) - 1):
+    nodes_left = []
+    for j in range(len(xi_grid) - 1):
       if W_vals[j] * W_vals[j + 1] < 0:
-        xn = brentq(eval_mode_shape, xi_plot[j], xi_plot[j + 1], args=(lam,))
-        nodes_in.append(xn * L_in)
+        xn = brentq(eval_mode_shape, xi_grid[j], xi_grid[j + 1], args=(lam,))
+        nodes_left.append(xn * L_in)
 
-    results.append((freq_hz, nodes_in, xi_plot * L_in, W_norm))
+    nodes_right = [L_in - n for n in nodes_left]
+    modes.append({
+        "mode": idx,
+        "lambda": lam,
+        "freq_hz": freq_hz,
+        "nodes_left_in": nodes_left,
+        "nodes_right_in": nodes_right,
+        "x_in": x_in_grid,
+        "W_norm": W_norm,
+    })
 
-  return EI.magnitude, results
+  # Projectile launch calculations (linear force from Fd at -Ld to 0 at 0)
+  m_kg = total_mass.to("kg").magnitude
+  Fd_N = Fd.to("newton").magnitude
+  Ld_m = Ld.to("meter").magnitude
 
+  v0 = Q_(np.sqrt((Fd_N * Ld_m) / m_kg), "m / s")
+  t_primary = Q_((np.pi / 2.0) * np.sqrt((m_kg * Ld_m) / Fd_N), "second")
+  f_primary = Q_(cycle_factor / t_primary.magnitude, "Hz")
 
-# ==========================================
-# 2. Schematic + Mode Shape Plotting
-# ==========================================
-def draw_dashboard(L_in, rho_gpi, M1_gr, M2_gr, d1_in, d2_in, L_s_in, F_s_lbf, spine_thou):
-  EI_val, modes = solve_beam(
-      L_in, rho_gpi, M1_gr, M2_gr, d1_in, d2_in, L_s_in, F_s_lbf, spine_thou
+  # Second transit time: t_n = t + (L_p - n1) / v0
+  n1 = Q_(modes[0]["nodes_left_in"][0], "inch")
+  t_plunger = (t_primary + (Lp - n1) / v0).to("second")
+  f_plunger = (
+      Q_(cycle_factor / t_plunger.magnitude, "Hz")
+      if t_plunger.magnitude > 0
+      else Q_(np.nan, "Hz")
   )
 
+  # Separate, read-only matched spine calculations (f_1 = f and f_1 = f_n)
+  lam_1 = modes[0]["lambda"]
+  matched_spine_t = calculate_matched_spine(
+      f_primary, rho_linear, L, lam_1, L_s, F_s
+  )
+  matched_spine_tn = calculate_matched_spine(
+      f_plunger, rho_linear, L, lam_1, L_s, F_s
+  )
+
+  return {
+      "inputs": {
+          "L_in": L_in,
+          "rho_gpi": rho_gpi,
+          "M1_gr": M1_gr,
+          "d1_in": d1_in,
+          "M2_gr": M2_gr,
+          "d2_in": d2_in,
+          "Ls_in": Ls_in,
+          "Fs_lbf": Fs_lbf,
+          "spine_thou": spine_thou,
+          "Fd_lbf": Fd_lbf,
+          "Ld_in": Ld_in,
+          "Lp_in": Lp_in,
+          "cycle_factor": cycle_factor,
+      },
+      "EI": EI,
+      "total_mass": total_mass,
+      "cg_from_left": cg_from_left,
+      "cg_from_right": cg_from_right,
+      "modes": modes,
+      "v0": v0,
+      "t_primary": t_primary,
+      "f_primary": f_primary,
+      "t_plunger": t_plunger,
+      "f_plunger": f_plunger,
+      "matched_spine_t_thou": matched_spine_t,
+      "matched_spine_tn_thou": matched_spine_tn,
+  }
+
+
+# ==========================================
+# 3. Print Results & Plot Schematic + Modes
+# ==========================================
+if __name__ == "__main__":
+  res = solve_beam_and_launch()
+  inp = res["inputs"]
+
+  print("=== BEAM & MODAL RESULTS ===")
+  print(f"Derived EI:        {res['EI']:.2f}")
+  print(f"Total Mass:        {res['total_mass']:.2f}")
+  print(f"CG from Left End:  {res['cg_from_left']:.2f}")
+  print(f"CG from Right End: {res['cg_from_right']:.2f}\n")
+
+  for m in res["modes"]:
+    left_str = ", ".join([f"{n:.3f} in" for n in m["nodes_left_in"]])
+    right_str = ", ".join([f"{n:.3f} in" for n in m["nodes_right_in"]])
+    print(f"Mode {m['mode']}: {m['freq_hz']:.2f}")
+    print(f"   Nodes from Left End:  {left_str}")
+    print(f"   Nodes from Right End: {right_str}")
+
+  print("\n=== PROJECTILE LAUNCH & PLUNGER TRANSIT ===")
+  print(f"Exit Velocity v0:        {res['v0'].to('ft/s'):.2f} ({res['v0']:.2f})")
+  print(
+      f"Primary Transit Time t:  {res['t_primary'].to('ms'):.2f}"
+      f" ({res['t_primary']:.5f})"
+  )
+  print(f"Primary Cycle Freq f:    {res['f_primary']:.2f}")
+  print(
+      f"Plunger Transit Time tn: {res['t_plunger'].to('ms'):.2f}"
+      f" ({res['t_plunger']:.5f})"
+  )
+  print(f"Plunger Cycle Freq fn:   {res['f_plunger']:.2f}")
+
+  print("\n=== INDEPENDENT MATCHED SPINE TARGETS (READ-ONLY) ===")
+  print(f"Matched Spine for t  (f1 = f):  {res['matched_spine_t_thou']:.1f} thou")
+  print(
+      f"Matched Spine for tn (f1 = fn): {res['matched_spine_tn_thou']:.1f} thou"
+  )
+
+  # Plot Top Schematic + Bottom Mode Shapes
   fig, (ax_schem, ax_modes) = plt.subplots(
-      2,
-      1,
-      figsize=(9, 7.5),
-      gridspec_kw={"height_ratios": [1.05, 1.6]},
-      constrained_layout=True,
+      2, 1, figsize=(10, 7), gridspec_kw={"height_ratios": [1, 1.6]}, constrained_layout=True
   )
 
-  # --- TOP PANEL: Input Dimensions & Parameter Schematic ---
-  ax_schem.set_title("Input Geometry & Parameter Schematic", fontsize=12, fontweight="bold")
-  pad = max(L_in * 0.12, 2.0)
-  ax_schem.set_xlim(-pad, L_in + pad)
-  ax_schem.set_ylim(-1.6, 1.8)
+  L_val = inp["L_in"]
+  ax_schem.set_title(f"Input Geometry Schematic (L = {L_val:.2f} in)", fontweight="bold")
+  ax_schem.set_xlim(-L_val * 0.08, L_val * 1.08)
+  ax_schem.set_ylim(-1.2, 1.4)
   ax_schem.axis("off")
 
-  # Draw the main beam body
-  beam_h = 0.22
-  beam_rect = patches.Rectangle(
-      (0, -beam_h / 2),
-      L_in,
-      beam_h,
-      linewidth=1.5,
-      edgecolor="#1f2937",
-      facecolor="#93c5fd",
-      zorder=3,
+  ax_schem.add_patch(
+      patches.Rectangle((0, -0.1), L_val, 0.2, edgecolor="#1e293b", facecolor="#93c5fd", lw=1.5)
   )
-  ax_schem.add_patch(beam_rect)
-
-  # End markers (x=0 and x=L)
-  ax_schem.plot([0, 0], [-0.45, 0.45], color="#374151", linestyle="--", linewidth=1)
-  ax_schem.plot([L_in, L_in], [-0.45, 0.45], color="#374151", linestyle="--", linewidth=1)
-  ax_schem.text(0, -0.62, "x = 0", ha="center", va="top", fontsize=9, color="#374151")
+  ax_schem.scatter([inp["d1_in"]], [0], color="#ef4444", edgecolor="black", s=90, zorder=4)
   ax_schem.text(
-      L_in, -0.62, f"x = {L_in:.2f} in", ha="center", va="top", fontsize=9, color="#374151"
+      inp["d1_in"], 0.25, f"M1={inp['M1_gr']:.0f}gr (d1={inp['d1_in']:.2f}\")",
+      ha="left", fontsize=9, fontweight="bold", color="#991b1b"
   )
-
-  # Total length L dimension line
-  y_dim_L = -1.15
-  ax_schem.annotate(
-      "",
-      xy=(0, y_dim_L),
-      xytext=(L_in, y_dim_L),
-      arrowprops=dict(arrowstyle="<->", color="#111827", lw=1.3),
-  )
+  ax_schem.scatter([L_val - inp["d2_in"]], [0], color="#10b981", edgecolor="black", s=110, zorder=4)
   ax_schem.text(
-      L_in / 2,
-      y_dim_L - 0.12,
-      f"Total Length L = {L_in:.2f} in",
-      ha="center",
-      va="top",
-      fontsize=10,
-      fontweight="bold",
+      L_val - inp["d2_in"], 0.25, f"M2={inp['M2_gr']:.0f}gr (d2={inp['d2_in']:.2f}\")",
+      ha="right", fontsize=9, fontweight="bold", color="#065f46"
   )
+  cg_x = res["cg_from_left"].magnitude
+  ax_schem.scatter([cg_x], [-0.22], marker="^", color="#f59e0b", edgecolor="black", s=90, zorder=4)
+  ax_schem.text(cg_x, -0.58, f"CG ({cg_x:.2f}\")", ha="center", fontsize=9, color="#b45309")
 
-  # Mass M1 marker and offset d1
-  x1 = d1_in
-  r1 = np.clip(0.14 + 0.0012 * M1_gr, 0.16, 0.35)
-  m1_circle = patches.Circle(
-      (x1, 0), r1, edgecolor="#991b1b", facecolor="#ef4444", lw=1.5, zorder=4
-  )
-  ax_schem.add_patch(m1_circle)
-  ax_schem.text(
-      x1,
-      r1 + 0.18,
-      f"M1 = {M1_gr:.1f} gr",
-      ha="center",
-      va="bottom",
-      fontsize=9.5,
-      fontweight="bold",
-      color="#991b1b",
-  )
-  if d1_in > 0:
-    ax_schem.annotate(
-        "",
-        xy=(0, 0.48),
-        xytext=(x1, 0.48),
-        arrowprops=dict(arrowstyle="<->", color="#b91c1c", lw=1.1),
-    )
-    ax_schem.text(
-        x1 / 2, 0.56, f"d1={d1_in:.2f}\"", ha="center", va="bottom", fontsize=8.5, color="#b91c1c"
-    )
-
-  # Mass M2 marker and offset d2
-  x2 = L_in - d2_in
-  r2 = np.clip(0.14 + 0.0012 * M2_gr, 0.16, 0.35)
-  m2_circle = patches.Circle(
-      (x2, 0), r2, edgecolor="#065f46", facecolor="#10b981", lw=1.5, zorder=4
-  )
-  ax_schem.add_patch(m2_circle)
-  ax_schem.text(
-      x2,
-      r2 + 0.18,
-      f"M2 = {M2_gr:.1f} gr",
-      ha="center",
-      va="bottom",
-      fontsize=9.5,
-      fontweight="bold",
-      color="#065f46",
-  )
-  if d2_in > 0:
-    ax_schem.annotate(
-        "",
-        xy=(x2, 0.48),
-        xytext=(L_in, 0.48),
-        arrowprops=dict(arrowstyle="<->", color="#047857", lw=1.1),
-    )
-    ax_schem.text(
-        (x2 + L_in) / 2,
-        0.56,
-        f"d2={d2_in:.2f}\"",
-        ha="center",
-        va="bottom",
-        fontsize=8.5,
-        color="#047857",
-    )
-
-  # Summary callout box for material & spine test inputs
-  info_text = (
-      f"Linear Density ρ = {rho_gpi:.2f} gr/in\n"
-      f"Spine Test: Span L_s = {L_s_in:.2f} in, Load F_s = {F_s_lbf:.2f} lbf, "
-      f"Spine = {spine_thou:.1f} thou  →  EI = {EI_val:.1f} lbf·in²"
-  )
-  ax_schem.text(
-      L_in / 2,
-      1.58,
-      info_text,
-      ha="center",
-      va="top",
-      fontsize=9.2,
-      bbox=dict(boxstyle="round,pad=0.4", facecolor="#f3f4f6", edgecolor="#d1d5db"),
-  )
-
-  # --- BOTTOM PANEL: Calculated Mode Shapes & Nodes ---
-  ax_modes.axhline(0, color="black", linestyle="--", linewidth=0.8, alpha=0.6)
-  colors = ["#2563eb", "#d97706", "#7c3aed"]
-
-  for idx, (freq_hz, nodes_in, x_in, W_norm) in enumerate(modes, start=1):
-    c = colors[(idx - 1) % len(colors)]
-    nodes_lbl = ", ".join([f"{n:.2f}\"" for n in nodes_in])
+  ax_modes.axhline(0, color="black", linestyle="--", lw=0.8, alpha=0.6)
+  colors = ["#2563eb", "#d97706"]
+  for m, col in zip(res["modes"], colors):
     ax_modes.plot(
-        x_in,
-        W_norm,
-        color=c,
-        linewidth=2.2,
-        label=f"Mode {idx}: {freq_hz:.1f} Hz (Nodes: {nodes_lbl})",
+        m["x_in"], m["W_norm"], color=col, lw=2.2,
+        label=f"Mode {m['mode']}: {m['freq_hz'].magnitude:.1f} Hz"
     )
     ax_modes.scatter(
-        nodes_in,
-        np.zeros(len(nodes_in)),
-        color=c,
-        s=50,
-        zorder=5,
-        edgecolors="black",
+        m["nodes_left_in"], np.zeros(len(m["nodes_left_in"])),
+        color=col, edgecolor="black", s=50, zorder=5
     )
 
-  ax_modes.axvline(x1, color="#ef4444", linestyle=":", alpha=0.7)
-  ax_modes.axvline(x2, color="#10b981", linestyle=":", alpha=0.7)
-
-  ax_modes.set_title("Normalized Mode Shapes & Node Locations", fontsize=12, fontweight="bold")
-  ax_modes.set_xlabel("Position Measured from Left End x (inches)", fontsize=10.5)
-  ax_modes.set_ylabel("Normalized Deflection W(x)", fontsize=10.5)
-  ax_modes.set_xlim(0, L_in)
-  ax_modes.set_ylim(-1.25, 1.35)
+  ax_modes.set_title("Normalized Elastic Mode Shapes & Node Locations", fontweight="bold")
+  ax_modes.set_xlabel("Position from Left End x (inches)")
+  ax_modes.set_ylabel("Normalized Deflection W(x)")
+  ax_modes.set_xlim(0, L_val)
+  ax_modes.set_ylim(-1.25, 1.3)
   ax_modes.grid(True, linestyle=":", alpha=0.6)
-  ax_modes.legend(loc="upper right", fontsize=9)
-
+  ax_modes.legend(loc="upper right")
   plt.show()
-
-  # Print clean numeric summary below plot for easy copying
-  print(f"Derived Flexural Rigidity (EI): {EI_val:.2f} lbf·in²")
-  print("-" * 62)
-  for idx, (freq_hz, nodes_in, _, _) in enumerate(modes, start=1):
-    nodes_from_left = ", ".join([f"{n:.3f} in" for n in nodes_in])
-    print(f"Mode {idx}: {freq_hz:7.2f} Hz  |  Nodes (from x=0): {nodes_from_left}")
-
-
-# ==========================================
-# 3. Mobile-Friendly Interactive GUI
-# ==========================================
-style = {"description_width": "155px"}
-layout = widgets.Layout(width="320px")
-
-w_L = widgets.FloatText(value=28.0, step=0.25, description="Beam Length L (in):", style=style, layout=layout)
-w_rho = widgets.FloatText(value=8.5, step=0.1, description="Linear Density ρ (gr/in):", style=style, layout=layout)
-
-w_M1 = widgets.FloatText(value=100.0, step=5.0, description="Mass M1 (grains):", style=style, layout=layout)
-w_d1 = widgets.FloatText(value=0.5, step=0.1, description="M1 from Left End (in):", style=style, layout=layout)
-
-w_M2 = widgets.FloatText(value=30.0, step=5.0, description="Mass M2 (grains):", style=style, layout=layout)
-w_d2 = widgets.FloatText(value=1.0, step=0.1, description="M2 from Right End (in):", style=style, layout=layout)
-
-w_Ls = widgets.FloatText(value=28.0, step=0.5, description="Spine Span L_s (in):", style=style, layout=layout)
-w_Fs = widgets.FloatText(value=1.94, step=0.05, description="Spine Load F_s (lbf):", style=style, layout=layout)
-w_spine = widgets.FloatText(value=340.0, step=5.0, description="Spine (thou / 0.001 in):", style=style, layout=layout)
-
-calc_button = widgets.Button(
-    description="Calculate & Update Plot",
-    button_style="primary",
-    icon="calculator",
-    layout=widgets.Layout(width="320px", height="40px"),
-)
-output_area = widgets.Output()
-
-
-def on_calculate_clicked(_):
-  with output_area:
-    clear_output(wait=True)
-    try:
-      draw_dashboard(
-          w_L.value,
-          w_rho.value,
-          w_M1.value,
-          w_M2.value,
-          w_d1.value,
-          w_d2.value,
-          w_Ls.value,
-          w_Fs.value,
-          w_spine.value,
-      )
-    except Exception as e:
-      print(f"Input Error: {e}")
-
-
-calc_button.on_click(on_calculate_clicked)
-
-# Group inputs cleanly into a vertical mobile-friendly layout
-ui = widgets.VBox([
-    widgets.HTML("<h3>Free-Free Beam Vibration Calculator</h3>"),
-    widgets.HTML("<b>1. Beam Geometry & Mass Properties</b>"),
-    w_L,
-    w_rho,
-    widgets.HTML("<b>2. End / Offset Masses</b>"),
-    w_M1,
-    w_d1,
-    w_M2,
-    w_d2,
-    widgets.HTML("<b>3. Static Spine Test (for EI)</b>"),
-    w_Ls,
-    w_Fs,
-    w_spine,
-    widgets.HTML("<br>"),
-    calc_button,
-    output_area,
-])
-
-display(ui)
-# Run initial calculation on startup
-on_calculate_clicked(None)

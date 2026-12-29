@@ -11,6 +11,8 @@ The page provides:
 - Shareable URLs that preserve the current setup.
 - A local run comparison log with CSV export for individual results and multiple logged runs.
 
+Run the calculation regression tests with `node --test` (Node.js 18 or newer).
+
 Calculations assume:
 - Vibration of a free-free beam with masses located at positions relative to both ends.
 - Automated unit handling and conversions.

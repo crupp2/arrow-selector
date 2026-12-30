@@ -186,6 +186,9 @@ def print_res(res):
     print(f"Matched Spine for t  (f1 = f):  {res['matched_spine_t_thou']:.1f} thou")
     print(f"Matched Spine for tn (f1 = fn): {res['matched_spine_tn_thou']:.1f} thou")
 
+    print("\n\n")
+    
+
 def plot_fig(ing, res):
     # Plot Top Schematic + Bottom Mode Shapes
     fig, (ax_schem, ax_modes) = plt.subplots(
@@ -588,8 +591,6 @@ if __name__ == "__main__":
         cycle_factor=cycle_factor,
     )
     inp = res["inputs"]
-    figdata = plot_fig(inp, res)
-    plt.show()
     print("=== Sanity check: M1=7, M2=100 grain, d1=d2=0.0 ===")
     print_res(res)
     assert_allclose(res["total_mass"], Q_(L_in * rho_gpi + M1_gr + M2_gr, "grain"), rtol=1e-7, atol=0)

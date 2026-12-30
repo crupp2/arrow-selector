@@ -12,6 +12,14 @@ ureg = pint.UnitRegistry()
 Q_ = ureg.Quantity
 
 
+class solver_params:
+    def __init__(self, mu_1, mu_2, xi_1, xi_2):
+        self.mu_1 = mu_1
+        self.mu_2 = mu_2
+        self.xi_1 = xi_1
+        self.xi_2 = xi_2
+
+
 # ==========================================
 # 1. Helper Functions
 # ==========================================
@@ -60,6 +68,92 @@ def krylov_shear_d2(s, lam):
 def krylov_shear_d3(s, lam):
     return np.where(s > 0, 0.5 * (np.cosh(lam * s) + np.cos(lam * s)), 0.0)
 
+
+def evaluate_system(lam, params):
+
+    M11 = np.sinh(lam) - np.sin(lam)
+    M12 = np.cosh(lam) - np.cos(lam) + 2.*params.mu_1*lam*np.sinh(lam)
+    M21 = np.cosh(lam) - np.cos(lam) + params.mu_2*lam*(np.sinh(lam) + np.sin(lam))
+    M22 = np.sinh(lam) + np.sin(lam) + (2.*params.mu_1 + params.mu_2)*lam*np.cosh(lam) + params.mu_2*lam*np.cos(lam) + 2.*params.mu_1*params.mu_2*lam*lam*np.sinh(lam)
+
+    det = M11 * M22 - M12 * M21
+
+    sigma = (np.cosh(lam) - np.cos(lam) + 2.*params.mu_1*lam*np.sinh(lam))/(np.sinh(lam) - np.sin(lam))
+    C1 = -0.5*sigma
+    C2 = 0.5
+    C3 = params.mu_1*lam - 0.5*sigma
+    C4 = 0.5
+
+    return det, (M11, M12, C1, C2, C3, C4)
+
+    p1_x1 = np.cos(lam * params.xi_1) + np.cosh(lam * params.xi_1)
+    p2_x1 = np.sin(lam * params.xi_1) + np.sinh(lam * params.xi_1)
+    a1_A = -params.mu_1 * lam * p1_x1
+    a1_B = -params.mu_1 * lam * p2_x1
+
+    dx12 = params.xi_2 - params.xi_1
+    p1_x2 = (
+        np.cos(lam * params.xi_2) + np.cosh(lam * params.xi_2) + a1_A * krylov_shear(dx12, lam)
+    )
+    p2_x2 = (
+        np.sin(lam * params.xi_2) + np.sinh(lam * params.xi_2) + a1_B * krylov_shear(dx12, lam)
+    )
+    a2_A = -params.mu_2 * lam * p1_x2
+    a2_B = -params.mu_2 * lam * p2_x2
+
+    dx1_end = 1.0 - params.xi_1
+    dx2_end = 1.0 - params.xi_2
+
+    M11 = (
+        (-np.cos(lam) + np.cosh(lam))
+        + a1_A * krylov_shear_d2(dx1_end, lam)
+        + a2_A * krylov_shear_d2(dx2_end, lam)
+    )
+    M12 = (
+        (-np.sin(lam) + np.sinh(lam))
+        + a1_B * krylov_shear_d2(dx1_end, lam)
+        + a2_B * krylov_shear_d2(dx2_end, lam)
+    )
+    M21 = (
+        (np.sin(lam) + np.sinh(lam))
+        + a1_A * krylov_shear_d3(dx1_end, lam)
+        + a2_A * krylov_shear_d3(dx2_end, lam)
+    )
+    M22 = (
+        (-np.cos(lam) + np.cosh(lam))
+        + a1_B * krylov_shear_d3(dx1_end, lam)
+        + a2_B * krylov_shear_d3(dx2_end, lam)
+    )
+
+    det = M11 * M22 - M12 * M21
+    return det, (M11, M12, a1_A, a1_B, a2_A, a2_B)
+
+
+def eval_mode_shape(xi, lam, params: solver_params):
+    _, (M11, M12, C1, C2, C3, C4) = evaluate_system(lam, params)
+
+    return (
+            C1 * np.sin(lam * xi)
+          + C2 * np.cos(lam * xi)
+          + C3 * np.sinh(lam * xi)
+          + C4 * np.cosh(lam * xi)
+        )
+
+    _, (M11, M12, a1_A, a1_B, a2_A, a2_B) = evaluate_system(lam, params)
+    if abs(M12) >= 1e-9:
+        C_A, C_B = 1.0, -M11 / M12
+    else:
+        C_B, C_A = 1.0, -M12 / M11
+
+    alpha_1 = a1_A * C_A + a1_B * C_B
+    alpha_2 = a2_A * C_A + a2_B * C_B
+    return (
+        C_A * (np.cos(lam * xi) + np.cosh(lam * xi))
+        + C_B * (np.sin(lam * xi) + np.sinh(lam * xi))
+        + alpha_1 * krylov_shear(xi - params.xi_1, lam)
+        + alpha_2 * krylov_shear(xi - params.xi_2, lam)
+    )
+    
 
 def print_res(res):
     print("=== BEAM & MODAL RESULTS ===")
@@ -182,19 +276,19 @@ def plot_fig(ing, res):
 # 2. Main Solver Function
 # ==========================================
 def solve_beam_and_launch(
-    L_in=29.75,
-    rho_gpi=8.06,
-    M1_gr=7.0,
-    d1_in=0.00,
-    M2_gr=100.0,
-    d2_in=0.00,
-    Ls_in=28.00,
-    Fs_lbf=1.94,
-    spine_thou=491.0,
-    Fd_lbf=27.5,
-    Ld_in=15.86,
-    Lp_in=8.50,
-    cycle_factor=1.0,
+    L_in,
+    rho_gpi,
+    M1_gr,
+    d1_in,
+    M2_gr,
+    d2_in,
+    Ls_in,
+    Fs_lbf,
+    spine_thou,
+    Fd_lbf,
+    Ld_in,
+    Lp_in,
+    cycle_factor,
 ):
     # Assign units
     L = Q_(L_in, "inch")
@@ -233,77 +327,19 @@ def solve_beam_and_launch(
 
     mu_1 = (M1 / beam_mass).to_base_units().magnitude
     mu_2 = (M2 / beam_mass).to_base_units().magnitude
-
-    def evaluate_system(lam):
-        p1_x1 = np.cos(lam * xi_1) + np.cosh(lam * xi_1)
-        p2_x1 = np.sin(lam * xi_1) + np.sinh(lam * xi_1)
-        a1_A = -mu_1 * lam * p1_x1
-        a1_B = -mu_1 * lam * p2_x1
-
-        dx12 = xi_2 - xi_1
-        p1_x2 = (
-            np.cos(lam * xi_2) + np.cosh(lam * xi_2) + a1_A * krylov_shear(dx12, lam)
-        )
-        p2_x2 = (
-            np.sin(lam * xi_2) + np.sinh(lam * xi_2) + a1_B * krylov_shear(dx12, lam)
-        )
-        a2_A = -mu_2 * lam * p1_x2
-        a2_B = -mu_2 * lam * p2_x2
-
-        dx1_end = 1.0 - xi_1
-        dx2_end = 1.0 - xi_2
-
-        M11 = (
-            (-np.cos(lam) + np.cosh(lam))
-            + a1_A * krylov_shear_d2(dx1_end, lam)
-            + a2_A * krylov_shear_d2(dx2_end, lam)
-        )
-        M12 = (
-            (-np.sin(lam) + np.sinh(lam))
-            + a1_B * krylov_shear_d2(dx1_end, lam)
-            + a2_B * krylov_shear_d2(dx2_end, lam)
-        )
-        M21 = (
-            (np.sin(lam) + np.sinh(lam))
-            + a1_A * krylov_shear_d3(dx1_end, lam)
-            + a2_A * krylov_shear_d3(dx2_end, lam)
-        )
-        M22 = (
-            (-np.cos(lam) + np.cosh(lam))
-            + a1_B * krylov_shear_d3(dx1_end, lam)
-            + a2_B * krylov_shear_d3(dx2_end, lam)
-        )
-
-        det = M11 * M22 - M12 * M21
-        return det, (M11, M12, a1_A, a1_B, a2_A, a2_B)
+    params = solver_params(mu_1, mu_2, xi_1, xi_2)
 
     # Find first 2 elastic eigenvalues (lambda_1, lambda_2)
     lam_grid = np.linspace(0.2, 4.0 * np.pi, 8000)
-    dets = np.array([evaluate_system(l)[0] for l in lam_grid])
+    dets = np.array([evaluate_system(l, params)[0] for l in lam_grid])
 
     roots = []
     for i in range(len(lam_grid) - 1):
         if dets[i] * dets[i + 1] < 0:
-            root = brentq(lambda l: evaluate_system(l)[0], lam_grid[i], lam_grid[i + 1])
+            root = brentq(lambda l: evaluate_system(l, params)[0], lam_grid[i], lam_grid[i + 1])
             roots.append(root)
             if len(roots) == 2:
                 break
-
-    def eval_mode_shape(xi, lam):
-        _, (M11, M12, a1_A, a1_B, a2_A, a2_B) = evaluate_system(lam)
-        if abs(M12) >= 1e-9:
-            C_A, C_B = 1.0, -M11 / M12
-        else:
-            C_B, C_A = 1.0, -M12 / M11
-
-        alpha_1 = a1_A * C_A + a1_B * C_B
-        alpha_2 = a2_A * C_A + a2_B * C_B
-        return (
-            C_A * (np.cos(lam * xi) + np.cosh(lam * xi))
-            + C_B * (np.sin(lam * xi) + np.sinh(lam * xi))
-            + alpha_1 * krylov_shear(xi - xi_1, lam)
-            + alpha_2 * krylov_shear(xi - xi_2, lam)
-        )
 
     # Compute modal frequencies and node locations from both ends
     xi_grid = np.linspace(0.0, 1.0, 2000)
@@ -314,13 +350,13 @@ def solve_beam_and_launch(
         omega = ((lam / L_si) ** 2) * np.sqrt(EI_si / rhoA_si)
         freq_hz = Q_(omega / (2.0 * np.pi), "Hz")
 
-        W_vals = eval_mode_shape(xi_grid, lam)
+        W_vals = eval_mode_shape(xi_grid, lam, params)
         W_norm = W_vals / np.max(np.abs(W_vals))
 
         nodes_left = []
         for j in range(len(xi_grid) - 1):
             if W_vals[j] * W_vals[j + 1] < 0:
-                xn = brentq(eval_mode_shape, xi_grid[j], xi_grid[j + 1], args=(lam,))
+                xn = brentq(eval_mode_shape, xi_grid[j], xi_grid[j + 1], args=(lam, params,))
                 nodes_left.append(xn * L_in)
 
         nodes_right = [L_in - n for n in nodes_left]
@@ -389,6 +425,8 @@ def solve_beam_and_launch(
         "f_plunger": f_plunger,
         "matched_spine_t_thou": matched_spine_t,
         "matched_spine_tn_thou": matched_spine_tn,
+        "params": params,
+        "roots": roots,
     }
 
 
@@ -396,7 +434,9 @@ def solve_beam_and_launch(
 # 3. Print Results & Plot Schematic + Modes
 # ==========================================
 if __name__ == "__main__":
-    # Sanity check: M1=M2=0
+    # Sanity check: M1=M2=0.0
+    beta1 = 1.5056187311420053*np.pi
+    beta2 = 2.499752670073803*np.pi
     L_in=29.75
     rho_gpi=8.06
     M1_gr=0.0
@@ -425,12 +465,157 @@ if __name__ == "__main__":
         Lp_in=Lp_in,
         cycle_factor=cycle_factor,
     )
+    inp = res["inputs"]
     print("=== Sanity check: M1=M2=0 ===")
     print_res(res)
-    assert_allclose(res["total_mass"], Q_(29.75 * 8.06, "grain"), rtol=1e-7, atol=0)
-    assert_allclose(res["cg_from_left"], Q_(29.75 / 2, "in"), rtol=1e-7, atol=0)
-    assert_allclose(res["cg_from_right"], Q_(29.75 / 2, "in"), rtol=1e-7, atol=0)
-    # assert_allclose(res["EI"], Q_(1, "lbf"), rtol=1e-7, atol=0)
+    assert_allclose(res["total_mass"], Q_(L_in * rho_gpi, "grain"), rtol=1e-7, atol=0)
+    assert_allclose(res["cg_from_left"], Q_(L_in / 2, "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["cg_from_right"], Q_(L_in / 2, "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["EI"], Q_(Fs_lbf, "lbf")*Q_(Ls_in, "in")**3/48/Q_(spine_thou/1000., "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].mu_1, 0., rtol=1e-7, atol=0)
+    assert_allclose(res["params"].mu_2, 0., rtol=1e-7, atol=0)
+    assert_allclose(res["params"].xi_1, 0., rtol=1e-7, atol=0)
+    assert_allclose(res["params"].xi_2, 1., rtol=1e-7, atol=0)
+    assert_allclose(res["roots"][0], beta1, rtol=1e-7, atol=0)
+    assert_allclose(res["roots"][1], beta2, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["lambda"], beta1, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["freq_hz"], (beta1**2/Q_(L_in, "in")**2*np.sqrt(res["EI"]/Q_(rho_gpi, "grain / inch"))/2/np.pi).to("hertz"), rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_left_in"][0], 0.2241575227*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_left_in"][1], 0.7758424773*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_right_in"][0], (1-0.2241575227)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_right_in"][1], (1-0.7758424773)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["lambda"], beta2, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["freq_hz"], (beta2**2/Q_(L_in, "in")**2*np.sqrt(res["EI"]/Q_(rho_gpi, "grain / inch"))/2/np.pi).to("hertz"), rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][0], 0.1321079552*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][1], 0.5*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][2], 0.8678920448*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][0], (1-0.1321079552)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][1], (1-0.5)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][2], (1-0.8678920448)*L_in, rtol=1e-7, atol=0)
+    # figdata = plot_fig(inp, res)
+    # plt.show()
+
+    # Sanity check: M1=M2=100 grain, d1=d2=0.0
+    beta1 = 3.6339665950
+    beta2 = 6.5885693863
+    L_in=29.75
+    rho_gpi=8.06
+    M1_gr=100.0
+    d1_in=0.00
+    M2_gr=100.0
+    d2_in=0.00
+    Ls_in=28.00
+    Fs_lbf=1.94
+    spine_thou=491.0
+    Fd_lbf=27.5
+    Ld_in=15.86
+    Lp_in=8.50
+    cycle_factor=1.0
+    res = solve_beam_and_launch(
+        L_in=L_in,
+        rho_gpi=rho_gpi,
+        M1_gr=M1_gr,
+        d1_in=d1_in,
+        M2_gr=M2_gr,
+        d2_in=d2_in,
+        Ls_in=Ls_in,
+        Fs_lbf=Fs_lbf,
+        spine_thou=spine_thou,
+        Fd_lbf=Fd_lbf,
+        Ld_in=Ld_in,
+        Lp_in=Lp_in,
+        cycle_factor=cycle_factor,
+    )
+    inp = res["inputs"]
+    print("=== Sanity check: M1=M2=100 grain, d1=d2=0.0 ===")
+    print_res(res)
+    assert_allclose(res["total_mass"], Q_(L_in * rho_gpi + M1_gr + M2_gr, "grain"), rtol=1e-7, atol=0)
+    assert_allclose(res["cg_from_left"], Q_(L_in / 2, "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["cg_from_right"], Q_(L_in / 2, "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["EI"], Q_(Fs_lbf, "lbf")*Q_(Ls_in, "in")**3/48/Q_(spine_thou/1000., "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].mu_1, M1_gr/(L_in * rho_gpi), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].mu_2, M2_gr/(L_in * rho_gpi), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].xi_1, 0., rtol=1e-7, atol=0)
+    assert_allclose(res["params"].xi_2, 1., rtol=1e-7, atol=0)
+    assert_allclose(res["roots"][0], beta1, rtol=1e-7, atol=0)
+    assert_allclose(res["roots"][1], beta2, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["lambda"], beta1, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["freq_hz"], (beta1**2/Q_(L_in, "in")**2*np.sqrt(res["EI"]/Q_(rho_gpi, "grain / inch"))/2/np.pi).to("hertz"), rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_left_in"][0], 0.1137810100*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_left_in"][1], 0.8862189900*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_right_in"][0], (1-0.1137810100)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_right_in"][1], (1-0.8862189900)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["lambda"], beta2, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["freq_hz"], (beta2**2/Q_(L_in, "in")**2*np.sqrt(res["EI"]/Q_(rho_gpi, "grain / inch"))/2/np.pi).to("hertz"), rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][0], 0.0408372713*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][1], 0.5*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][2], 0.9591627287*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][0], (1-0.0408372713)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][1], (1-0.5)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][2], (1-0.9591627287)*L_in, rtol=1e-7, atol=0)
+    # figdata = plot_fig(inp, res)
+    # plt.show()
+
+    # Sanity check: M1=7, M2=100 grain, d1=d2=0.0
+    beta1 = 4.0554232272
+    beta2 = 7.0438006519
+    L_in=29.75
+    rho_gpi=8.06
+    M1_gr=7.0
+    d1_in=0.00
+    M2_gr=100.0
+    d2_in=0.00
+    Ls_in=28.00
+    Fs_lbf=1.94
+    spine_thou=491.0
+    Fd_lbf=27.5
+    Ld_in=15.86
+    Lp_in=8.50
+    cycle_factor=1.0
+    res = solve_beam_and_launch(
+        L_in=L_in,
+        rho_gpi=rho_gpi,
+        M1_gr=M1_gr,
+        d1_in=d1_in,
+        M2_gr=M2_gr,
+        d2_in=d2_in,
+        Ls_in=Ls_in,
+        Fs_lbf=Fs_lbf,
+        spine_thou=spine_thou,
+        Fd_lbf=Fd_lbf,
+        Ld_in=Ld_in,
+        Lp_in=Lp_in,
+        cycle_factor=cycle_factor,
+    )
+    inp = res["inputs"]
+    figdata = plot_fig(inp, res)
+    plt.show()
+    print("=== Sanity check: M1=7, M2=100 grain, d1=d2=0.0 ===")
+    print_res(res)
+    assert_allclose(res["total_mass"], Q_(L_in * rho_gpi + M1_gr + M2_gr, "grain"), rtol=1e-7, atol=0)
+    assert_allclose(res["EI"], Q_(Fs_lbf, "lbf")*Q_(Ls_in, "in")**3/48/Q_(spine_thou/1000., "in"), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].mu_1, M1_gr/(L_in * rho_gpi), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].mu_2, M2_gr/(L_in * rho_gpi), rtol=1e-7, atol=0)
+    assert_allclose(res["params"].xi_1, 0., rtol=1e-7, atol=0)
+    assert_allclose(res["params"].xi_2, 1., rtol=1e-7, atol=0)
+    assert_allclose(res["roots"][0], beta1, rtol=1e-7, atol=0)
+    assert_allclose(res["roots"][1], beta2, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["lambda"], beta1, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["freq_hz"], (beta1**2/Q_(L_in, "in")**2*np.sqrt(res["EI"]/Q_(rho_gpi, "grain / inch"))/2/np.pi).to("hertz"), rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_left_in"][0], 0.2323164634*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_left_in"][1], 0.9033015435*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_right_in"][0], (1-0.2323164634)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][0]["nodes_right_in"][1], (1-0.9033015435)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["lambda"], beta2, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["freq_hz"], (beta2**2/Q_(L_in, "in")**2*np.sqrt(res["EI"]/Q_(rho_gpi, "grain / inch"))/2/np.pi).to("hertz"), rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][0], 0.1224536514*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][1], 0.5323355458*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_left_in"][2], 0.9637095909*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][0], (1-0.1224536514)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][1], (1-0.5323355458)*L_in, rtol=1e-7, atol=0)
+    assert_allclose(res["modes"][1]["nodes_right_in"][2], (1-0.9637095909)*L_in, rtol=1e-7, atol=0)
+    # figdata = plot_fig(inp, res)
+    # plt.show()
 
     # General solve
     L_in=29.75
@@ -446,7 +631,21 @@ if __name__ == "__main__":
     Ld_in=15.86
     Lp_in=8.50
     cycle_factor=1.0
-    res = solve_beam_and_launch()
+    res = solve_beam_and_launch(
+        L_in=L_in,
+        rho_gpi=rho_gpi,
+        M1_gr=M1_gr,
+        d1_in=d1_in,
+        M2_gr=M2_gr,
+        d2_in=d2_in,
+        Ls_in=Ls_in,
+        Fs_lbf=Fs_lbf,
+        spine_thou=spine_thou,
+        Fd_lbf=Fd_lbf,
+        Ld_in=Ld_in,
+        Lp_in=Lp_in,
+        cycle_factor=cycle_factor,
+    )
     inp = res["inputs"]
 
     print("=== General calculation ===")

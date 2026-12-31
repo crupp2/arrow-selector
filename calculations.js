@@ -7,7 +7,7 @@
 
   const DEFAULTS = {
     L: "28.00", rho: "8.50", M1: "10", d1: "0.00", M2: "100", d2: "0.00",
-    Ls: "28.00", Fs: "1.94", spine: "340", Fd: "30.0", Ld: "16.00", Lp: "8.50", cf: "1.0"
+    Ls: "28.00", Fs: "1.94", spine: "500", Fd: "30.0", Ld: "16.00", Lp: "8.50", cf: "1.0"
   };
 
   function parseInputs(values) {
@@ -76,26 +76,39 @@
   }
 
   function evaluateModalSystem(lam, input, beam) {
-    const xi1 = input.d1 / input.L;
-    const xi2 = (input.L - input.d2) / input.L;
+    // const xi1 = input.d1 / input.L;
+    // const xi2 = (input.L - input.d2) / input.L;
     const mu1 = input.M1 / beam.beamMass;
     const mu2 = input.M2 / beam.beamMass;
-    const p1_x1 = Math.cos(lam * xi1) + Math.cosh(lam * xi1);
-    const p2_x1 = Math.sin(lam * xi1) + Math.sinh(lam * xi1);
-    const a1_A = -mu1 * lam * p1_x1;
-    const a1_B = -mu1 * lam * p2_x1;
-    const dx12 = xi2 - xi1;
-    const p1_x2 = Math.cos(lam * xi2) + Math.cosh(lam * xi2) + a1_A * krylovShear(dx12, lam);
-    const p2_x2 = Math.sin(lam * xi2) + Math.sinh(lam * xi2) + a1_B * krylovShear(dx12, lam);
-    const a2_A = -mu2 * lam * p1_x2;
-    const a2_B = -mu2 * lam * p2_x2;
-    const dx1_e = 1 - xi1;
-    const dx2_e = 1 - xi2;
-    const M11 = (-Math.cos(lam) + Math.cosh(lam)) + a1_A * krylovD2(dx1_e, lam) + a2_A * krylovD2(dx2_e, lam);
-    const M12 = (-Math.sin(lam) + Math.sinh(lam)) + a1_B * krylovD2(dx1_e, lam) + a2_B * krylovD2(dx2_e, lam);
-    const M21 = (Math.sin(lam) + Math.sinh(lam)) + a1_A * krylovD3(dx1_e, lam) + a2_A * krylovD3(dx2_e, lam);
-    const M22 = (-Math.cos(lam) + Math.cosh(lam)) + a1_B * krylovD3(dx1_e, lam) + a2_B * krylovD3(dx2_e, lam);
-    return { det: M11 * M22 - M12 * M21, M11, M12, a1_A, a1_B, a2_A, a2_B };
+    // const p1_x1 = Math.cos(lam * xi1) + Math.cosh(lam * xi1);
+    // const p2_x1 = Math.sin(lam * xi1) + Math.sinh(lam * xi1);
+    // const a1_A = -mu1 * lam * p1_x1;
+    // const a1_B = -mu1 * lam * p2_x1;
+    // const dx12 = xi2 - xi1;
+    // const p1_x2 = Math.cos(lam * xi2) + Math.cosh(lam * xi2) + a1_A * krylovShear(dx12, lam);
+    // const p2_x2 = Math.sin(lam * xi2) + Math.sinh(lam * xi2) + a1_B * krylovShear(dx12, lam);
+    // const a2_A = -mu2 * lam * p1_x2;
+    // const a2_B = -mu2 * lam * p2_x2;
+    // const dx1_e = 1 - xi1;
+    // const dx2_e = 1 - xi2;
+    // const M11 = (-Math.cos(lam) + Math.cosh(lam)) + a1_A * krylovD2(dx1_e, lam) + a2_A * krylovD2(dx2_e, lam);
+    // const M12 = (-Math.sin(lam) + Math.sinh(lam)) + a1_B * krylovD2(dx1_e, lam) + a2_B * krylovD2(dx2_e, lam);
+    // const M21 = (Math.sin(lam) + Math.sinh(lam)) + a1_A * krylovD3(dx1_e, lam) + a2_A * krylovD3(dx2_e, lam);
+    // const M22 = (-Math.cos(lam) + Math.cosh(lam)) + a1_B * krylovD3(dx1_e, lam) + a2_B * krylovD3(dx2_e, lam);
+    
+    // return { det: M11 * M22 - M12 * M21, M11, M12, a1_A, a1_B, a2_A, a2_B };
+
+    const M11 = Math.sinh(lam) - Math.sin(lam)
+    const M12 = Math.cosh(lam) - Math.cos(lam) + 2.0*mu1*lam*Math.sinh(lam)
+    const M21 = Math.cosh(lam) - Math.cos(lam) + mu2*lam*(Math.sinh(lam) + Math.sin(lam))
+    const M22 = Math.sinh(lam) + Math.sin(lam) + (2.0*mu1 + mu2)*lam*Math.cosh(lam) + mu2*lam*Math.cos(lam) + 2.0*mu1*mu2*lam*lam*Math.sinh(lam)
+    const sigma = (Math.cosh(lam) - Math.cos(lam) + 2.0*mu1*lam*Math.sinh(lam))/(Math.sinh(lam) - Math.sin(lam))
+    const C1 = -0.5*sigma
+    const C2 = 0.5
+    const C3 = mu1*lam - 0.5*sigma
+    const C4 = 0.5
+
+    return { det: M11 * M22 - M12 * M21, M11, M12, C1, C2, C3, C4 };
   }
 
   function findModeRoots(input, beam, modeCount = 2) {
@@ -118,7 +131,15 @@
     return roots;
   }
 
-  function evaluateModeShape(xi, lam, system, input) {
+  function evaluateModeShape(xi, lam, system, input, beam) {
+    const sys = evaluateModalSystem(lam, input, beam)
+
+    return (
+            sys.C1 * Math.sin(lam * xi)
+          + sys.C2 * Math.cos(lam * xi)
+          + sys.C3 * Math.sinh(lam * xi)
+          + sys.C4 * Math.cosh(lam * xi)
+        )
     const xi1 = input.d1 / input.L;
     const xi2 = (input.L - input.d2) / input.L;
     let CA = 1;
@@ -144,7 +165,7 @@
     let maxW = 0;
     for (let j = 0; j <= samples; j++) {
       const xi = j / samples;
-      const w = evaluateModeShape(xi, lam, system, input);
+      const w = evaluateModeShape(xi, lam, system, input, beam);
       xs.push(xi * input.L);
       ws.push(w);
       maxW = Math.max(maxW, Math.abs(w));
@@ -154,7 +175,7 @@
     const nodesLeft = [];
     for (let j = 0; j < samples; j++) {
       if (ws[j] * ws[j + 1] < 0) {
-        const node = bisectRoot(x => evaluateModeShape(x, lam, system, input), j / samples, (j + 1) / samples);
+        const node = bisectRoot(x => evaluateModeShape(x, lam, system, input, beam), j / samples, (j + 1) / samples);
         nodesLeft.push(node * input.L);
       }
     }
